@@ -1,10 +1,24 @@
+'use client';
+
 import * as d3 from 'd3';
 import { useEffect, useRef } from 'react';
-import teamColors from 'colors/teamColors';
-import jsonStats from 'stats/byYearStats.json';
-import useMobileSize from 'hooks/useMobileSize';
+import teamColors from '@/colors/teamColors';
+import jsonStats from '@/stats/byYearStats.json';
+import useMobileSize from '@/hooks/useMobileSize';
 
-const optionStats = [
+interface StatOption {
+  label: string;
+  stat: string;
+}
+
+interface TeamStat {
+  currentTeamName: string;
+  conferencePlace?: string | number;
+  playoffFinish?: boolean | number;
+  [key: string]: unknown;
+}
+
+const optionStats: StatOption[] = [
   { label: 'Pass yards', stat: 'pass_yds' },
   { label: 'Pass completions', stat: 'pass_cmp' },
   { label: 'Interceptions', stat: 'pass_int' },
@@ -30,7 +44,9 @@ const optionStats = [
   { label: 'Percent of drives ending in a TD', stat: 'score_pct' },
   { label: 'Percent of drives ending in a turnover', stat: 'turnover_pct' },
 ];
-const years = Object.keys(jsonStats).reverse();
+
+const statsByYear = jsonStats as Record<string, TeamStat[]>;
+const years = Object.keys(statsByYear).reverse();
 
 const svgWidthBig = 800;
 const svgHeightBig = 600;
@@ -39,11 +55,13 @@ const svgWidthSm = 420;
 const svgHeightSm = 600;
 
 const TeamCharts = () => {
-  const svgRef = useRef();
+  const svgRef = useRef<SVGSVGElement>(null);
   const isMobile = useMobileSize();
   const svgWidth = isMobile ? svgWidthSm : svgWidthBig;
   const svgHeight = isMobile ? svgHeightSm : svgHeightBig;
   useEffect(() => {
+    if (!svgRef.current) return;
+
     const margin = { bottom: 20, left: 5, right: 10, top: 20 };
     const width = svgWidth - margin.left - margin.right;
     const height = svgHeight - margin.top - margin.bottom;
@@ -63,46 +81,54 @@ const TeamCharts = () => {
     let metric = 'pass_yds';
     let year = '2022';
     const updateChart = () => {
-      // scales
-      const stats = jsonStats[year].sort((a, b) => d3.descending(a[metric], b[metric]));
-      const [min, max] = d3.extent(stats, (d) => d[metric]);
-      xScale.domain([min * 0.6, max * 1.1]);
+      const stats = [...statsByYear[year]].sort((a, b) => {
+        const aVal = a[metric] as number;
+        const bVal = b[metric] as number;
+        return d3.descending(aVal, bVal);
+      });
+      const values = stats.map((d) => d[metric] as number);
+      const [min, max] = d3.extent(values);
+      if (min !== undefined && max !== undefined) {
+        xScale.domain([min * 0.6, max * 1.1]);
+      }
       yScale.domain(stats.map((d) => d.currentTeamName));
 
-      bars
-        .selectAll('.bar')
+      const barSelection = bars
+        .selectAll<SVGRectElement, TeamStat>('.bar')
         .data(stats, (d) => d.currentTeamName)
         .join(
           (enter) => {
-            enter
+            return enter
               .append('rect')
               .attr('class', 'bar')
-              .style('fill', (d) => teamColors[d.currentTeamName][0])
+              .style('fill', (d) => teamColors[d.currentTeamName]?.[0] || '#000')
               .attr('height', yScale.bandwidth())
               .attr('x', 0)
-              .attr('y', (d) => yScale(d.currentTeamName))
+              .attr('y', (d) => yScale(d.currentTeamName) || 0)
               .transition()
               .duration(500)
-              .attr('width', (d) => xScale(d[metric]));
+              .attr('width', (d) => xScale(d[metric] as number));
           },
           (update) =>
             update
               .transition()
               .duration(500)
-              .attr('y', (d) => yScale(d.currentTeamName))
-              .attr('width', (d) => xScale(d[metric])),
+              .attr('y', (d) => yScale(d.currentTeamName) || 0)
+              .attr('width', (d) => xScale(d[metric] as number)),
           (exit) => exit.remove(),
-        )
+        );
+
+      barSelection
         .attr('class', 'bar')
-        .style('fill', (d) => teamColors[d.currentTeamName][0])
+        .style('fill', (d) => teamColors[d.currentTeamName]?.[0] || '#000')
         .attr('height', yScale.bandwidth())
         .attr('x', 0)
         .transition()
         .duration(500)
-        .attr('y', (d) => yScale(d.currentTeamName))
-        .attr('width', (d) => xScale(d[metric]));
+        .attr('y', (d) => yScale(d.currentTeamName) || 0)
+        .attr('width', (d) => xScale(d[metric] as number));
       bars
-        .selectAll('.playoff')
+        .selectAll<SVGTextElement, TeamStat>('.playoff')
         .data(
           stats.filter((t) => !!t.playoffFinish),
           (d) => d.currentTeamName,
@@ -117,26 +143,26 @@ const TeamCharts = () => {
               .style('font-size', `${yScale.bandwidth() / 2}px`)
               .transition()
               .duration(500)
-              .attr('x', (d) => xScale(d[metric]) + 5)
+              .attr('x', (d) => xScale(d[metric] as number) + 5)
               .attr(
                 'y',
                 (d) =>
-                  yScale(d.currentTeamName) + yScale.bandwidth() / 2 + yScale(yScale.domain()[0]),
+                  (yScale(d.currentTeamName) || 0) + yScale.bandwidth() / 2 + (yScale(yScale.domain()[0]) || 0),
               ),
           (update) =>
             update
               .transition()
               .duration(500)
-              .attr('x', (d) => xScale(d[metric]) + 5)
+              .attr('x', (d) => xScale(d[metric] as number) + 5)
               .attr(
                 'y',
-                (d) => yScale(d.currentTeamName) + yScale.bandwidth() / 2 + yScale.paddingOuter(),
+                (d) => (yScale(d.currentTeamName) || 0) + yScale.bandwidth() / 2 + yScale.paddingOuter(),
               ),
           (exit) => exit.remove(),
         );
       yAxis.tickFormat((d) => {
         const team = stats.find((t) => t.currentTeamName === d);
-        return `${d} ${team.conferencePlace ? `(${team.conferencePlace})` : ''}`;
+        return `${d} ${team?.conferencePlace ? `(${team.conferencePlace})` : ''}`;
       });
       xAxisDraw.transition().duration(500).call(xAxis.scale(xScale));
       yAxisDraw
@@ -145,28 +171,30 @@ const TeamCharts = () => {
         .call(yAxis.scale(yScale))
         .selectAll('text')
         .each((name, i, arrText) => {
-          const bgColor = teamColors[name][0];
+          const bgColor = teamColors[name as string]?.[0] || '#000';
           const color = bgColor.charAt(0) === '#' ? bgColor.substring(1, 7) : bgColor;
-          const red = parseInt(color.substring(0, 2), 16); // hexToR
-          const green = parseInt(color.substring(2, 4), 16); // hexToG
-          const blue = parseInt(color.substring(4, 6), 16); // hexToB
+          const red = parseInt(color.substring(0, 2), 16);
+          const green = parseInt(color.substring(2, 4), 16);
+          const blue = parseInt(color.substring(4, 6), 16);
           const fillColor = red * 0.299 + green * 0.587 + blue * 0.114 > 186 ? '#000' : '#fff';
 
           d3.select(arrText[i]).attr('fill', fillColor);
         });
       const statSelected = optionStats.find((o) => o.stat === metric);
       d3.select('.teamChartTitle').html(`
-        <h2>${statSelected.label} by team for ${year}</h2>
+        <h2>${statSelected?.label || metric} by team for ${year}</h2>
       `);
     };
-    updateChart(year, metric);
+    updateChart();
     d3.select('#statSelect').on('change', (e) => {
-      metric = e.target.value;
-      updateChart(year, metric);
+      const target = e.target as HTMLSelectElement;
+      metric = target.value;
+      updateChart();
     });
     d3.select('#yearSelect').on('change', (e) => {
-      year = e.target.value;
-      updateChart(year, metric);
+      const target = e.target as HTMLSelectElement;
+      year = target.value;
+      updateChart();
     });
     return () => {
       bars.remove();
@@ -240,3 +268,4 @@ const TeamCharts = () => {
 };
 
 export default TeamCharts;
+

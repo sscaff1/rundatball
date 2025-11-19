@@ -1,7 +1,7 @@
 import Header from '../Header/Header';
 import styles from './Layout.module.css';
 
-export default function Layout({ children }) {
+export default function Layout({ children }: { children: React.ReactNode }) {
   return (
     <div>
       <Header />
@@ -15,3 +15,4 @@ export default function Layout({ children }) {
     </div>
   );
 }
+

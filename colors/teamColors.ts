@@ -1,4 +1,4 @@
-const teamColors = {
+const teamColors: Record<string, string[]> = {
   'Arizona Cardinals': ['#97233F', '#000000', '#FFB612'],
   'Atlanta Falcons': ['#A71930', '#000', '#A5ACAF'],
   'Baltimore Ravens': ['#241773', '#000000', '#9E7C0C', '#C60C30'],
@@ -34,3 +34,4 @@ const teamColors = {
 };
 
 export default teamColors;
+

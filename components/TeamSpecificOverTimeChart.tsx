@@ -1,10 +1,25 @@
+'use client';
+
 import * as d3 from 'd3';
 import { useEffect, useRef } from 'react';
-import teamColors from 'colors/teamColors';
-import jsonStats from 'stats/byYearStats.json';
-import useMobileSize from 'hooks/useMobileSize';
+import teamColors from '@/colors/teamColors';
+import jsonStats from '@/stats/byYearStats.json';
+import useMobileSize from '@/hooks/useMobileSize';
 
-const optionStats = [
+interface StatOption {
+  label: string;
+  stat: string;
+}
+
+interface TeamStat {
+  currentTeamName: string;
+  conferencePlace?: string | number;
+  playoffFinish?: boolean | number;
+  year?: Date;
+  [key: string]: unknown;
+}
+
+const optionStats: StatOption[] = [
   { label: 'Pass yards', stat: 'pass_yds' },
   { label: 'Pass completions', stat: 'pass_cmp' },
   { label: 'Interceptions', stat: 'pass_int' },
@@ -31,23 +46,28 @@ const optionStats = [
   { label: 'Percent of drives ending in a turnover', stat: 'turnover_pct' },
 ];
 
+const statsByYear = jsonStats as Record<string, TeamStat[]>;
 const teams = Object.keys(teamColors);
-const statsByTeam = teams.reduce((obj, name) => {
-  const teamStatsByYear = Object.entries(jsonStats).reduce((teamArr, [year, arr]) => {
-    if (year < 2010) {
+const statsByTeam = teams.reduce<Record<string, TeamStat[]>>((obj, name) => {
+  const teamStatsByYear = Object.entries(statsByYear).reduce<TeamStat[]>((teamArr, [year, arr]) => {
+    if (parseInt(year) < 2010) {
       return teamArr;
     }
-    return [
-      ...teamArr,
-      { ...arr.find((a) => a.currentTeamName === name), year: new Date(year, 0) },
-    ];
+    const teamStat = arr.find((a) => a.currentTeamName === name);
+    if (teamStat) {
+      return [
+        ...teamArr,
+        { ...teamStat, year: new Date(parseInt(year), 0) },
+      ];
+    }
+    return teamArr;
   }, []);
   return { ...obj, [name]: teamStatsByYear };
 }, {});
 
-const allMetricsAcrossAllYears = Object.values(jsonStats).reduce((arr, t) => [...arr, ...t], []);
+const allMetricsAcrossAllYears = Object.values(statsByYear).reduce<TeamStat[]>((arr, t) => [...arr, ...t], []);
 
-const years = Object.keys(jsonStats).filter((y) => y >= 2010);
+const years = Object.keys(statsByYear).filter((y) => parseInt(y) >= 2010);
 
 const svgWidthBig = 900;
 const svgHeightBig = 600;
@@ -56,12 +76,14 @@ const svgWidthSm = 420;
 const svgHeightSm = 600;
 
 const TeamOverTimeChart = () => {
-  const svgRef = useRef();
+  const svgRef = useRef<SVGSVGElement>(null);
   const isMobile = useMobileSize();
   const svgWidth = isMobile ? svgWidthSm : svgWidthBig;
   const svgHeight = isMobile ? svgHeightSm : svgHeightBig;
 
   useEffect(() => {
+    if (!svgRef.current) return;
+
     const margin = { bottom: 20, left: 50, right: 10, top: 20 };
     const width = svgWidth - margin.left - margin.right;
     const height = svgHeight - margin.top - margin.bottom;
@@ -72,7 +94,7 @@ const TeamOverTimeChart = () => {
 
     const xScale = d3
       .scaleTime()
-      .domain([new Date(d3.min(years), 0), new Date(d3.max(years), 0)])
+      .domain([new Date(Math.min(...years.map(y => parseInt(y))), 0), new Date(Math.max(...years.map(y => parseInt(y))), 0)])
       .range([0, width]);
     const yScale = d3.scaleLinear().range([height, 0]);
 
@@ -93,42 +115,47 @@ const TeamOverTimeChart = () => {
 
     const yAxisDraw = g.append('g').attr('class', 'y axis');
     const areaGen = d3
-      .area()
-      .x((d) => xScale(d.year))
+      .area<TeamStat>()
+      .x((d) => xScale(d.year || new Date()))
       .y0(height)
       .curve(d3.curveCatmullRom.alpha(0.5));
     const lineGen = d3
-      .line()
-      .x((d) => xScale(d.year))
+      .line<TeamStat>()
+      .x((d) => xScale(d.year || new Date()))
       .curve(d3.curveCatmullRom.alpha(0.5));
 
     let metric = 'pass_yds';
     let team = teams[0];
     const updateChart = () => {
-      // scales
-      const stats = statsByTeam[team];
-      const [min, max] = d3.extent(allMetricsAcrossAllYears, (d) => d[metric]);
+      const stats = statsByTeam[team] || [];
+      const values = allMetricsAcrossAllYears.map((d) => d[metric] as number);
+      const [min, max] = d3.extent(values);
 
-      yScale.domain([min * 0.7, max * 1.15]);
-      gradient
-        .selectAll('stop')
-        .data([teamColors[team][0], teamColors[team][1]])
-        .join('stop')
-        .style('stop-color', (d) => d)
-        .attr('offset', (d, i) => `${100 * (i / (2 - 1))}%`);
+      if (min !== undefined && max !== undefined) {
+        yScale.domain([min * 0.7, max * 1.15]);
+      }
+      const teamColor = teamColors[team];
+      if (teamColor) {
+        gradient
+          .selectAll('stop')
+          .data([teamColor[0], teamColor[1]])
+          .join('stop')
+          .style('stop-color', (d) => d)
+          .attr('offset', (d, i) => `${100 * (i / (2 - 1))}%`);
+      }
 
-      g.selectAll('.area')
-        .data([stats], (d) => d.year)
+      g.selectAll<SVGPathElement, TeamStat[]>('.area')
+        .data([stats], (d) => d[0]?.year?.getTime().toString() || '')
         .join(
           (enter) => {
-            enter
+            return enter
               .append('path')
               .style('opacity', 0.8)
               .attr('class', 'area')
               .style('fill', `url(#teamGradient)`)
               .attr(
                 'd',
-                areaGen.y1((d) => yScale(d[metric])),
+                areaGen.y1((d) => yScale(d[metric] as number)),
               );
           },
           (update) =>
@@ -138,79 +165,79 @@ const TeamOverTimeChart = () => {
               .style('fill', `url(#teamGradient)`)
               .attr(
                 'd',
-                areaGen.y1((d) => yScale(d[metric])),
+                areaGen.y1((d) => yScale(d[metric] as number)),
               ),
           (exit) => exit.remove(),
         );
-      g.selectAll('.topLine')
-        .data([stats], (d) => d.year)
+      g.selectAll<SVGPathElement, TeamStat[]>('.topLine')
+        .data([stats], (d) => d[0]?.year?.getTime().toString() || '')
         .join(
           (enter) => {
-            enter
+            return enter
               .append('path')
               .attr('class', 'topLine')
-              .style('stroke', teamColors[team][0])
+              .style('stroke', teamColor?.[0] || '#000')
               .style('stroke-width', 5)
               .style('fill', 'none')
               .attr(
                 'd',
-                lineGen.y((d) => yScale(d[metric])),
+                lineGen.y((d) => yScale(d[metric] as number)),
               );
           },
           (update) =>
             update
               .transition()
               .duration(500)
-              .style('stroke', teamColors[team][0])
+              .style('stroke', teamColor?.[0] || '#000')
               .attr(
                 'd',
-                lineGen.y((d) => yScale(d[metric])),
+                lineGen.y((d) => yScale(d[metric] as number)),
               ),
           (exit) => exit.remove(),
         );
-      g.selectAll('.circle')
-        .data(stats, (d) => d.year)
+      g.selectAll<SVGCircleElement, TeamStat>('.circle')
+        .data(stats, (d) => d.year?.getTime().toString() || '')
         .join(
           (enter) => {
-            enter
+            return enter
               .append('circle')
               .attr('class', 'circle')
-              .attr('cx', (d) => xScale(d.year))
-              .attr('cy', (d) => yScale(d[metric]))
+              .attr('cx', (d) => xScale(d.year || new Date()))
+              .attr('cy', (d) => yScale(d[metric] as number))
               .attr('r', 5)
               .style('stroke-width', 2)
-              .style('stroke', teamColors[team][0])
-              .style('fill', teamColors[team][1]);
+              .style('stroke', teamColor?.[0] || '#000')
+              .style('fill', teamColor?.[1] || '#fff');
           },
           (update) =>
             update
               .transition()
               .duration(500)
-              .attr('cx', (d) => xScale(d.year))
-              .attr('cy', (d) => yScale(d[metric]))
-              .style('stroke', teamColors[team][0])
-              .style('fill', teamColors[team][1]),
+              .attr('cx', (d) => xScale(d.year || new Date()))
+              .attr('cy', (d) => yScale(d[metric] as number))
+              .style('stroke', teamColor?.[0] || '#000')
+              .style('fill', teamColor?.[1] || '#fff'),
           (exit) => exit.remove(),
         );
 
-      g.selectAll('.playoffText')
-        .data(stats, (d) => d.year)
+      g.selectAll<SVGTextElement, TeamStat>('.playoffText')
+        .data(stats, (d) => d.year?.getTime().toString() || '')
         .join(
           (enter) => {
-            enter
+            return enter
               .append('text')
               .attr('class', 'playoffText')
-              .attr('x', (d) => xScale(d.year))
-              .attr('y', (d) => yScale(d[metric]) - 15)
+              .attr('x', (d) => xScale(d.year || new Date()))
+              .attr('y', (d) => yScale(d[metric] as number) - 15)
               .style('text-anchor', 'middle')
-              .html((d) => (d.playoffFinish ? `${d.conferencePlace}*` : d.conferencePlace));
+              .html((d) => (d.playoffFinish ? `${String(d.conferencePlace || '')}*` : String(d.conferencePlace || '')));
           },
           (update) =>
             update
-              .html((d) => (d.playoffFinish ? `${d.conferencePlace}*` : d.conferencePlace))
+              .html((d) => (d.playoffFinish ? `${String(d.conferencePlace || '')}*` : String(d.conferencePlace || '')))
               .transition()
               .duration(500)
-              .attr('y', (d) => yScale(d[metric]) - 15),
+              .attr('y', (d) => yScale(d[metric] as number) - 15),
           (exit) => exit.remove(),
         );
 
@@ -219,17 +246,19 @@ const TeamOverTimeChart = () => {
 
       const statSelected = optionStats.find((o) => o.stat === metric);
       d3.select('#byTeamChartTitle').html(`
-        <h2>${statSelected.label} over time for ${team}</h2>
+        <h2>${statSelected?.label || metric} over time for ${team}</h2>
       `);
     };
-    updateChart(team, metric);
+    updateChart();
     d3.select('#statSelectByTeam').on('change', (e) => {
-      metric = e.target.value;
-      updateChart(team, metric);
+      const target = e.target as HTMLSelectElement;
+      metric = target.value;
+      updateChart();
     });
     d3.select('#teamSelectByTeam').on('change', (e) => {
-      team = e.target.value;
-      updateChart(team, metric);
+      const target = e.target as HTMLSelectElement;
+      team = target.value;
+      updateChart();
     });
     return () => {
       g.remove();
@@ -303,3 +332,4 @@ const TeamOverTimeChart = () => {
 };
 
 export default TeamOverTimeChart;
+
